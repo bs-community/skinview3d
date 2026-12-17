@@ -16,6 +16,7 @@ import {
 	PointLight,
 	EquirectangularReflectionMapping,
 	Group,
+	MathUtils,
 	NearestFilter,
 	PerspectiveCamera,
 	Scene,
@@ -514,15 +515,36 @@ export class SkinViewer {
 	private onTrackpadWheel = (event: WheelEvent): void => {
 		const { controls, camera, canvas } = this;
 		if (
-			!this.enableTrackpadRotate ||
 			!controls.enabled ||
-			!controls.enableRotate ||
 			event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
-			event.ctrlKey ||
 			event.altKey ||
 			event.metaKey ||
 			event.shiftKey ||
-			event.buttons !== 0 ||
+			event.buttons !== 0
+		) {
+			return;
+		}
+
+		if (event.ctrlKey) {
+			// shortcut: leave cursor-centered zoom on fixed OrbitControls steps until it supports pinch deltas.
+			if (!controls.enableZoom || controls.zoomToCursor || event.deltaY === 0) return;
+
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			controls.dispatchEvent({ type: "start" });
+			// Chromium reports pinch deltaY as -100 * ln(gesture scale).
+			const scale = Math.exp((event.deltaY / 100) * controls.zoomSpeed);
+			const offset = camera.position.clone().sub(controls.target);
+			const distance = MathUtils.clamp(offset.length() * scale, controls.minDistance, controls.maxDistance);
+			camera.position.copy(controls.target).add(offset.setLength(distance));
+			controls.update();
+			controls.dispatchEvent({ type: "end" });
+			return;
+		}
+
+		if (
+			!this.enableTrackpadRotate ||
+			!controls.enableRotate ||
 			(event.deltaX === 0 && event.deltaY === 0) ||
 			canvas.clientHeight === 0
 		) {
