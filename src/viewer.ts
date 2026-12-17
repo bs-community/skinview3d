@@ -45,6 +45,11 @@ import { PlayerAnimation } from "./animation.js";
 import { type BackEquipment, PlayerObject } from "./model.js";
 import { NameTagObject } from "./nametag.js";
 
+// shortcut: MapLibre's wheel heuristics can misclassify devices; use an explicit input mode if needed.
+const wheelNotch = 4.000244140625;
+const wheelProbeMs = 40;
+const wheelGestureGapMs = 400;
+
 export interface LoadOptions {
 	/**
 	 * Whether to make the object visible after the texture is loaded.
@@ -236,8 +241,8 @@ export interface SkinViewerOptions {
 	enableControls?: boolean;
 
 	/**
-	 * Whether to orbit the camera with two-finger trackpad gestures reported as unmodified, pixel-based wheel events.
-	 * Precision mouse wheels that emit the same events also rotate the view.
+	 * Whether to orbit the camera with two-finger trackpad gestures.
+	 * The browser does not report the wheel input device, so some gestures can be misclassified.
 	 *
 	 * @defaultValue `true`
 	 */
@@ -314,6 +319,9 @@ export class SkinViewer {
 	private _renderPaused: boolean = false;
 	private _zoom: number;
 	private isUserRotating: boolean = false;
+	private lastWheelTime = -Infinity;
+	private wheelRotates: boolean | undefined;
+	private wheelProbe: { delta: Vector2; timeout: number } | undefined;
 
 	/**
 	 * Whether to rotate the player along the y axis.
@@ -513,7 +521,7 @@ export class SkinViewer {
 	}
 
 	private onTrackpadWheel = (event: WheelEvent): void => {
-		const { controls, camera, canvas } = this;
+		const { controls, canvas } = this;
 		if (
 			!controls.enabled ||
 			event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
@@ -526,19 +534,14 @@ export class SkinViewer {
 		}
 
 		if (event.ctrlKey) {
+			this.resetWheelGesture();
 			// shortcut: leave cursor-centered zoom on fixed OrbitControls steps until it supports pinch deltas.
 			if (!controls.enableZoom || controls.zoomToCursor || event.deltaY === 0) return;
 
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			controls.dispatchEvent({ type: "start" });
 			// Chromium reports pinch deltaY as -100 * ln(gesture scale).
-			const scale = Math.exp((event.deltaY / 100) * controls.zoomSpeed);
-			const offset = camera.position.clone().sub(controls.target);
-			const distance = MathUtils.clamp(offset.length() * scale, controls.minDistance, controls.maxDistance);
-			camera.position.copy(controls.target).add(offset.setLength(distance));
-			controls.update();
-			controls.dispatchEvent({ type: "end" });
+			this.zoomByWheel(Math.exp((event.deltaY / 100) * controls.zoomSpeed));
 			return;
 		}
 
@@ -551,14 +554,75 @@ export class SkinViewer {
 			return;
 		}
 
+		const gap = event.timeStamp - this.lastWheelTime;
+		if (gap >= wheelProbeMs && this.wheelProbe) this.resolveWheelProbe(false);
+		if (gap > wheelGestureGapMs) this.wheelRotates = undefined;
+		this.lastWheelTime = event.timeStamp;
+
+		if (this.wheelRotates === undefined) {
+			const size = Math.hypot(event.deltaX, event.deltaY);
+			if (event.deltaX === 0 && event.deltaY % wheelNotch === 0) {
+				this.resolveWheelProbe(false);
+			} else if (size < 4 || (event.deltaX !== 0 && event.deltaY !== 0)) {
+				this.resolveWheelProbe(true);
+			} else if (this.wheelProbe) {
+				this.resolveWheelProbe(size * gap < 200);
+			} else if (!controls.enableZoom || controls.zoomToCursor) {
+				this.wheelRotates = false;
+			} else {
+				// Hold an ambiguous first sample so an orbit never starts with a zoom step.
+				this.wheelProbe = {
+					delta: new Vector2(event.deltaX, event.deltaY),
+					timeout: window.setTimeout(() => this.resolveWheelProbe(false), wheelProbeMs),
+				};
+			}
+		}
+		if (this.wheelRotates === false) return;
+
 		event.preventDefault();
 		// OrbitControls would also handle this event as a zoom.
 		event.stopImmediatePropagation();
+		if (this.wheelRotates === true) this.rotateByWheel(event.deltaX, event.deltaY);
+	};
 
+	private resetWheelGesture(): void {
+		window.clearTimeout(this.wheelProbe?.timeout);
+		this.wheelProbe = undefined;
+		this.wheelRotates = undefined;
+		this.lastWheelTime = -Infinity;
+	}
+
+	private resolveWheelProbe(rotate: boolean): void {
+		const { controls } = this;
+		this.wheelRotates = rotate;
+		const probe = this.wheelProbe;
+		if (!probe) return;
+		window.clearTimeout(probe.timeout);
+		this.wheelProbe = undefined;
+		if (rotate) {
+			this.rotateByWheel(probe.delta.x, probe.delta.y);
+		} else if (controls.enabled && controls.enableZoom && !controls.zoomToCursor && probe.delta.y !== 0) {
+			// Match OrbitControls' zoom step for the buffered event.
+			this.zoomByWheel(Math.pow(0.95, -Math.sign(probe.delta.y) * controls.zoomSpeed));
+		}
+	}
+
+	private zoomByWheel(scale: number): void {
+		const { controls, camera } = this;
+		controls.dispatchEvent({ type: "start" });
+		const offset = camera.position.clone().sub(controls.target);
+		const distance = MathUtils.clamp(offset.length() * scale, controls.minDistance, controls.maxDistance);
+		camera.position.copy(controls.target).add(offset.setLength(distance));
+		controls.update();
+		controls.dispatchEvent({ type: "end" });
+	}
+
+	private rotateByWheel(deltaX: number, deltaY: number): void {
+		const { controls, camera, canvas } = this;
 		const orbit = new Spherical().setFromVector3(camera.position.clone().sub(controls.target));
 		const radiansPerPixel = (2 * Math.PI * controls.rotateSpeed) / canvas.clientHeight;
-		orbit.theta += event.deltaX * radiansPerPixel;
-		orbit.phi += event.deltaY * radiansPerPixel;
+		orbit.theta += deltaX * radiansPerPixel;
+		orbit.phi += deltaY * radiansPerPixel;
 
 		// Clamp before converting to Cartesian coordinates, which wraps the azimuth and folds the poles.
 		let min = controls.minAzimuthAngle;
@@ -577,7 +641,7 @@ export class SkinViewer {
 		orbit.phi = Math.max(controls.minPolarAngle, Math.min(controls.maxPolarAngle, orbit.phi));
 		camera.position.setFromSpherical(orbit.makeSafe()).add(controls.target);
 		controls.update();
-	};
+	}
 
 	private updateComposerSize(): void {
 		this.composer.setSize(this.width, this.height);
@@ -804,6 +868,7 @@ export class SkinViewer {
 		this.canvas.removeEventListener("webglcontextlost", this.onContextLost, false);
 		this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored, false);
 		this.canvas.removeEventListener("wheel", this.onTrackpadWheel, true);
+		this.resetWheelGesture();
 
 		if (this.devicePixelRatioQuery !== null) {
 			this.devicePixelRatioQuery.removeEventListener("change", this.onDevicePixelRatioChange);
