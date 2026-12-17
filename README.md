@@ -81,6 +81,12 @@ Three.js powered Minecraft skin viewer.
 </script>
 ```
 
+## Trackpad rotation
+
+Two-finger trackpad rotation is on by default. To turn it off, set `enableTrackpadRotate: false` when creating a `SkinViewer`, set `skinViewer.enableTrackpadRotate = false` later, or uncheck **Two-finger trackpad rotation** in the demo.
+
+Slide two fingers over the canvas to orbit the camera. Gesture support depends on the browser reporting the input as unmodified, pixel-based `wheel` events. Precision mice that emit the same events also rotate the view.
+
 ## Panorama
 `skinViewer.loadPanorama(source)` maps the image onto the scene background with Three.js `EquirectangularReflectionMapping` (see `src/viewer.ts`).
 

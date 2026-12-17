@@ -190,6 +190,7 @@ function initializeControls(): void {
 	const controlRotate = document.getElementById("control_rotate") as HTMLInputElement;
 	const controlZoom = document.getElementById("control_zoom") as HTMLInputElement;
 	const controlPan = document.getElementById("control_pan") as HTMLInputElement;
+	const controlTrackpadRotate = document.getElementById("control_trackpad_rotate") as HTMLInputElement;
 	const animationSpeed = document.getElementById("animation_speed") as HTMLInputElement;
 	const hitSpeed = document.getElementById("hit_speed") as HTMLInputElement;
 	const hitSpeedLabel = document.getElementById("hit_speed_label");
@@ -358,6 +359,9 @@ function initializeControls(): void {
 		const target = e.target as HTMLInputElement;
 		skinViewer.controls.enablePan = target.checked;
 	});
+	controlTrackpadRotate?.addEventListener("change", () => {
+		skinViewer.enableTrackpadRotate = controlTrackpadRotate.checked;
+	});
 
 	for (const part of skinParts) {
 		for (const layer of skinLayers) {
@@ -463,6 +467,7 @@ function initializeViewer(): void {
 
 	skinViewer = new skinview3d.SkinViewer({
 		canvas: skinContainer,
+		enableTrackpadRotate: (document.getElementById("control_trackpad_rotate") as HTMLInputElement)?.checked,
 	});
 
 	const canvasWidth = document.getElementById("canvas_width") as HTMLInputElement;

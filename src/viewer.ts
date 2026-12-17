@@ -19,6 +19,7 @@ import {
 	NearestFilter,
 	PerspectiveCamera,
 	Scene,
+	Spherical,
 	Texture,
 	Vector2,
 	Vector3,
@@ -224,7 +225,7 @@ export interface SkinViewerOptions {
 	zoom?: number;
 
 	/**
-	 * Whether to enable mouse control function.
+	 * Whether to enable interactive controls.
 	 *
 	 * This function is implemented using {@link OrbitControls}.
 	 * By default, zooming and rotating are enabled, and panning is disabled.
@@ -232,6 +233,14 @@ export interface SkinViewerOptions {
 	 * @defaultValue `true`
 	 */
 	enableControls?: boolean;
+
+	/**
+	 * Whether to orbit the camera with two-finger trackpad gestures reported as unmodified, pixel-based wheel events.
+	 * Precision mouse wheels that emit the same events also rotate the view.
+	 *
+	 * @defaultValue `true`
+	 */
+	enableTrackpadRotate?: boolean;
 
 	/**
 	 * The animation to play on the player.
@@ -270,6 +279,9 @@ export class SkinViewer {
 	 * @see {@link https://threejs.org/docs/#examples/en/controls/OrbitControls | OrbitControls - three.js docs}
 	 */
 	readonly controls: OrbitControls;
+
+	/** {@inheritDoc SkinViewerOptions.enableTrackpadRotate} */
+	enableTrackpadRotate: boolean;
 
 	/**
 	 * The player object.
@@ -398,6 +410,7 @@ export class SkinViewer {
 		this.controls.enablePan = false; // disable pan by default
 		this.controls.minDistance = 10;
 		this.controls.maxDistance = 256;
+		this.enableTrackpadRotate = options.enableTrackpadRotate ?? true;
 
 		if (options.enableControls === false) {
 			this.controls.enabled = false;
@@ -463,6 +476,7 @@ export class SkinViewer {
 
 		this.canvas.addEventListener("webglcontextlost", this.onContextLost, false);
 		this.canvas.addEventListener("webglcontextrestored", this.onContextRestored, false);
+		this.canvas.addEventListener("wheel", this.onTrackpadWheel, { capture: true, passive: false });
 		this.canvas.addEventListener(
 			"mousedown",
 			() => {
@@ -496,6 +510,52 @@ export class SkinViewer {
 			false
 		);
 	}
+
+	private onTrackpadWheel = (event: WheelEvent): void => {
+		const { controls, camera, canvas } = this;
+		if (
+			!this.enableTrackpadRotate ||
+			!controls.enabled ||
+			!controls.enableRotate ||
+			event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+			event.ctrlKey ||
+			event.altKey ||
+			event.metaKey ||
+			event.shiftKey ||
+			event.buttons !== 0 ||
+			(event.deltaX === 0 && event.deltaY === 0) ||
+			canvas.clientHeight === 0
+		) {
+			return;
+		}
+
+		event.preventDefault();
+		// OrbitControls would also handle this event as a zoom.
+		event.stopImmediatePropagation();
+
+		const orbit = new Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+		const radiansPerPixel = (2 * Math.PI * controls.rotateSpeed) / canvas.clientHeight;
+		orbit.theta += event.deltaX * radiansPerPixel;
+		orbit.phi += event.deltaY * radiansPerPixel;
+
+		// Clamp before converting to Cartesian coordinates, which wraps the azimuth and folds the poles.
+		let min = controls.minAzimuthAngle;
+		let max = controls.maxAzimuthAngle;
+		if (Number.isFinite(min) && Number.isFinite(max)) {
+			if (min < -Math.PI) min += 2 * Math.PI;
+			else if (min > Math.PI) min -= 2 * Math.PI;
+			if (max < -Math.PI) max += 2 * Math.PI;
+			else if (max > Math.PI) max -= 2 * Math.PI;
+			if (min <= max) {
+				orbit.theta = Math.max(min, Math.min(max, orbit.theta));
+			} else {
+				orbit.theta = orbit.theta > (min + max) / 2 ? Math.max(min, orbit.theta) : Math.min(max, orbit.theta);
+			}
+		}
+		orbit.phi = Math.max(controls.minPolarAngle, Math.min(controls.maxPolarAngle, orbit.phi));
+		camera.position.setFromSpherical(orbit.makeSafe()).add(controls.target);
+		controls.update();
+	};
 
 	private updateComposerSize(): void {
 		this.composer.setSize(this.width, this.height);
@@ -721,6 +781,7 @@ export class SkinViewer {
 
 		this.canvas.removeEventListener("webglcontextlost", this.onContextLost, false);
 		this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored, false);
+		this.canvas.removeEventListener("wheel", this.onTrackpadWheel, true);
 
 		if (this.devicePixelRatioQuery !== null) {
 			this.devicePixelRatioQuery.removeEventListener("change", this.onDevicePixelRatioChange);
