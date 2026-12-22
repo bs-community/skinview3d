@@ -62,6 +62,6 @@
 		"rollup-plugin-swc3": "^0.8.1",
 		"typedoc": "^0.25.7",
 		"typescript": "^5.0.4",
-		"vite": "^5.4.7"
+		"vite": "^6.4.6"
 	}
 }
